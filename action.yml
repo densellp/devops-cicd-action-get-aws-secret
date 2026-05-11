@@ -1,0 +1,53 @@
+name: 'Get AWS Secret'
+description: 'Configures AWS credentials via OIDC and retrieves a secret value from AWS Secrets Manager'
+
+inputs:
+  environment:
+    description: "Deployment environment — must be one of: dev, qa, prod"
+    required: true
+  aws-account:
+    description: "AWS Account ID that holds the secret (e.g. 975049963000)"
+    required: true
+  aws-region:
+    description: "AWS region where the secret is stored"
+    required: false
+    default: 'us-east-1'
+  secret-name:
+    description: "Name or ARN of the secret in AWS Secrets Manager (e.g. CSF_ENCRYPT_KEY)"
+    required: true
+
+outputs:
+  secret-value:
+    description: "The secret value retrieved from AWS Secrets Manager (masked in logs)"
+    value: ${{ steps.get-secret.outputs.secret-value }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate environment
+      shell: bash
+      run: |
+        if [[ "${{ inputs.environment }}" != "dev" && \
+              "${{ inputs.environment }}" != "qa"  && \
+              "${{ inputs.environment }}" != "prod" ]]; then
+          echo "::error::environment must be one of: dev, qa, prod — got '${{ inputs.environment }}'"
+          exit 1
+        fi
+
+    - name: Configure AWS credentials
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: "arn:aws:iam::${{ inputs.aws-account }}:role/github-actions/snet-ci-cd-secrets-${{ inputs.environment }}"
+        aws-region: ${{ inputs.aws-region }}
+
+    - name: Retrieve secret from AWS Secrets Manager
+      id: get-secret
+      shell: bash
+      run: |
+        SECRET_VALUE=$(aws secretsmanager get-secret-value \
+          --secret-id "${{ inputs.secret-name }}" \
+          --region "${{ inputs.aws-region }}" \
+          --query SecretString \
+          --output text)
+        echo "::add-mask::$SECRET_VALUE"
+        echo "secret-value=$SECRET_VALUE" >> "$GITHUB_OUTPUT"
